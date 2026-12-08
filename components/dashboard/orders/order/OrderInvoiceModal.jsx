@@ -1,5 +1,6 @@
 "use client";
 import TakaSymbol from "@/components/ui/TakaSymbol";
+import { formatVariantSummaryText } from "@/lib/variantUtils";
 import moment from "moment";
 import { LuPrinter, LuX } from "react-icons/lu";
 
@@ -145,7 +146,7 @@ const OrderInvoiceModal = ({ ref, order }) => {
                       {item.productName}
                     </td>
                     <td className="border border-gray-300 p-2.5">
-                      Color: {item.color} | Size: {item.size}
+                      {formatVariantSummaryText(item, " | ") || "Standard"}
                     </td>
                     <td className="border border-gray-300 p-2.5 text-center">
                       {item.quantity}

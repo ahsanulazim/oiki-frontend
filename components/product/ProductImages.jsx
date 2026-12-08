@@ -1,20 +1,16 @@
 "use client";
 
-import { useMemo } from "react";
 import Slider from "react-slick";
 import "slick-carousel/slick/slick.css";
 import "slick-carousel/slick/slick-theme.css";
 
-const ProductImages = ({ product, selectedColor }) => {
-  // Dynamic current gallery selection filtering algorithm
-  const currentGallery = useMemo(() => {
-    const activeVariant = product?.variantDetails?.find(
-      (v) => v.color === selectedColor,
-    );
-    return activeVariant?.imageGallery?.length > 0
-      ? activeVariant.imageGallery
-      : [];
-  }, [product, selectedColor]);
+const ProductImages = ({ product, images = [], galleryKey = "default" }) => {
+  const currentGallery =
+    Array.isArray(images) && images.length > 0
+      ? images
+      : Array.isArray(product?.productImages)
+        ? product.productImages
+        : [];
 
   const settings = {
     customPaging: function (i) {
@@ -29,7 +25,7 @@ const ProductImages = ({ product, selectedColor }) => {
         </a>
       );
     },
-    dots: true,
+    dots: currentGallery.length > 1,
     dotsClass:
       "slick-dots slick-thumb flex gap-2 justify-center mt-4 static! *:w-14! *:h-14! *:rounded-lg! *:overflow-hidden! [&_.slick-active_img]:border-main! [&_.slick-active_img]:border-2!",
     infinite: currentGallery.length > 1,
@@ -49,15 +45,15 @@ const ProductImages = ({ product, selectedColor }) => {
 
   return (
     <div className="slider-container w-full">
-      <Slider {...settings}>
+      <Slider key={galleryKey} {...settings}>
         {currentGallery.map((image, i) => (
           <div
-            key={i}
+            key={`${image}-${i}`}
             className="outline-none aspect-square w-full bg-base-100 rounded-box overflow-hidden border border-base-300"
           >
             <img
               src={image}
-              alt={`${product?.productName} - View ${i}`}
+              alt={`${product?.productName || "Product"} - View ${i + 1}`}
               className="w-full h-full object-cover select-none"
             />
           </div>

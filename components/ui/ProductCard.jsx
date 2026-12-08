@@ -1,6 +1,7 @@
 "use client";
 
 import { MyContext } from "@/context/MyProvider";
+import { getProductCardSummary } from "@/lib/variantUtils";
 import Link from "next/link";
 import { useContext } from "react";
 import { FaHeart, FaRegHeart } from "react-icons/fa6";
@@ -9,20 +10,14 @@ import TakaSymbol from "./TakaSymbol";
 const ProductCard = ({ product }) => {
   const { isInWishlist, toggleWishlist } = useContext(MyContext);
 
-  const firstVariantWithStock = product?.variantDetails?.find((v) =>
-    v.sizes?.some((s) => s.stock > 0),
-  );
-  const isOutOfStock = !firstVariantWithStock;
-  const firstVariant = firstVariantWithStock || product?.variantDetails?.[0];
-  const displaySize =
-    firstVariant?.sizes?.find((s) => s.stock > 0) || firstVariant?.sizes?.[0];
-
-  const regularPrice = Number(displaySize?.price ?? product?.price ?? 0);
-  const discountPrice = Number(displaySize?.discount ?? product?.discount ?? 0);
-  const hasDiscount = discountPrice > 0 && discountPrice < regularPrice;
-  const discountPct = hasDiscount
-    ? Math.round(((regularPrice - discountPrice) / regularPrice) * 100)
-    : 0;
+  const {
+    isOutOfStock,
+    regularPrice,
+    discountPrice,
+    hasDiscount,
+    discountPct,
+    image,
+  } = getProductCardSummary(product);
 
   const wishlisted = isInWishlist ? isInWishlist(product?._id) : false;
 
@@ -59,7 +54,7 @@ const ProductCard = ({ product }) => {
             )}
           </div>
           <img
-            src={firstVariant?.swatchImage || product.productImages?.[0]}
+            src={image}
             alt={product.productName}
             className="aspect-square object-cover group-hover:scale-105 transition-transform duration-300"
           />

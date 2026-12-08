@@ -14,6 +14,7 @@ import { useContext, useState } from "react";
 import { FaStar } from "react-icons/fa6";
 import { LuBadgeCheck, LuCamera, LuTrash2, LuX } from "react-icons/lu";
 import { toast } from "react-toastify";
+import { sanitizeHtml } from "@/lib/sanitizeHtml";
 
 const ProductTabs = ({ product }) => {
   const { newUser } = useContext(MyContext);
@@ -25,7 +26,7 @@ const ProductTabs = ({ product }) => {
   const [photos, setPhotos] = useState([]);
 
   const description = product?.productDescription
-    ? product.productDescription.replace(/\u00A0/g, " ")
+    ? sanitizeHtml(product.productDescription.replace(/\u00A0/g, " "))
     : "No description available.";
 
   const { data: reviewData, isLoading: reviewsLoading } = useQuery({
@@ -360,25 +361,31 @@ const ProductTabs = ({ product }) => {
             <h4 className="font-bold text-base">
               Craftsmanship &amp; Care Instructions
             </h4>
-            <ul className="list-disc list-inside space-y-1.5 opacity-80">
-              <li>
-                <strong>Wash Care:</strong> Gentle hand wash separately in cold
-                water with mild liquid detergent, or dry clean for
-                silk/embroidered ethnic wear.
-              </li>
-              <li>
-                <strong>Drying:</strong> Do not wring or tumble dry. Dry in
-                shade to preserve natural dye vibrancy.
-              </li>
-              <li>
-                <strong>Ironing:</strong> Warm iron on reverse side; use a
-                pressing cloth for delicate embroidery or zari work.
-              </li>
-              <li>
-                <strong>Bleaching:</strong> Do not bleach or soak for prolonged
-                periods.
-              </li>
-            </ul>
+            {product?.fabricCare ? (
+              <p className="whitespace-pre-line opacity-85">
+                {product.fabricCare}
+              </p>
+            ) : (
+              <ul className="list-disc list-inside space-y-1.5 opacity-80">
+                <li>
+                  <strong>Wash Care:</strong> Gentle hand wash separately in
+                  cold water with mild liquid detergent, or dry clean for
+                  silk/embroidered ethnic wear.
+                </li>
+                <li>
+                  <strong>Drying:</strong> Do not wring or tumble dry. Dry in
+                  shade to preserve natural dye vibrancy.
+                </li>
+                <li>
+                  <strong>Ironing:</strong> Warm iron on reverse side; use a
+                  pressing cloth for delicate embroidery or zari work.
+                </li>
+                <li>
+                  <strong>Bleaching:</strong> Do not bleach or soak for
+                  prolonged periods.
+                </li>
+              </ul>
+            )}
           </div>
 
           <input

@@ -9,19 +9,36 @@ import ShippingForm from "@/components/cart/checkout/ShippingForm";
 import Overview from "@/components/cart/Overview";
 import Spinner from "@/components/skeleton/Spinner";
 import PaymentMethod from "@/components/cart/checkout/PaymentMethod";
+import {
+  extractMetaUserData,
+  trackInitiateCheckout,
+} from "@/lib/metaPixel";
 
 const page = () => {
   const router = useRouter();
-  const { cartItems, isHydrated } = useContext(MyContext);
+  const { cartItems, isHydrated, calculateTotalPrice, newUser } =
+    useContext(MyContext);
   const [isPending, setIsPending] = useState(false);
   const [orderCompleted, setOrderCompleted] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("cod");
+  const checkoutTrackedRef = useRef(false);
 
   useEffect(() => {
     if (isHydrated && cartItems.length === 0 && !orderCompleted) {
       router.push("/cart");
     }
   }, [isHydrated, cartItems, orderCompleted, router]);
+
+  useEffect(() => {
+    if (isHydrated && cartItems.length > 0 && !checkoutTrackedRef.current) {
+      checkoutTrackedRef.current = true;
+      trackInitiateCheckout({
+        cartItems,
+        totalValue: calculateTotalPrice(),
+        userData: extractMetaUserData(newUser),
+      });
+    }
+  }, [isHydrated, cartItems, calculateTotalPrice, newUser]);
 
   const checkoutRef = useRef(null);
 

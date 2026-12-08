@@ -1,467 +1,341 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { getAllVariations } from "@/api/typeApi";
+import { useMemo } from "react";
+import { useController } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
-import Select from "react-select";
-import { LuPlus, LuX } from "react-icons/lu";
+import { getAllAttribute } from "@/api/attributeApi";
+import { getAllVariations } from "@/api/typeApi";
+import {
+  capitalizeLabel,
+  generateVariantCombinations,
+  sanitizeSlug,
+} from "@/lib/variantUtils";
+import AttributeSelector from "./variants/AttributeSelector";
+import OptionMediaManager from "./variants/OptionMediaManager";
+import VariantMatrixTable from "./variants/VariantMatrixTable";
 
-const toOptions = (items) =>
-  items?.map((item) => ({
-    id: item._id,
-    value: item.value,
-    label: item.name,
-    swatchImage: item.image ?? item.swatchImage ?? null,
-  })) ?? [];
+const revokePreview = (item) => {
+  if (
+    item &&
+    typeof item === "object" &&
+    typeof item.preview === "string" &&
+    item.preview.startsWith("blob:")
+  ) {
+    URL.revokeObjectURL(item.preview);
+  }
+};
+
+const normalizeRawOptionsList = (rawList, isColor) => {
+  let items = [];
+  if (Array.isArray(rawList)) {
+    items = rawList;
+  } else if (typeof rawList === "string" && rawList.trim()) {
+    items = rawList
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  return items
+    .map((item) => {
+      if (item && typeof item === "object") {
+        const name = String(
+          item.name || item.label || item.value || "",
+        ).trim();
+        if (!name) return null;
+        return {
+          name,
+          slug: item.slug || sanitizeSlug(name) || name.toLowerCase(),
+          value: item.value || (isColor ? "#000000" : name),
+        };
+      }
+      const name = String(item || "").trim();
+      if (!name) return null;
+      return {
+        name,
+        slug: sanitizeSlug(name) || name.toLowerCase(),
+        value: isColor ? "#000000" : name,
+      };
+    })
+    .filter(Boolean);
+};
+
+/**
+ * Merges `/attributes/getAllAttributes` and `/variations/getAllVariations` into a
+ * single reliable catalog so options always appear regardless of legacy schema,
+ * singular/plural slug differences (`colors` vs `color`), or un-restarted servers.
+ */
+const mergeCatalogAttributes = (rawAttributes = [], rawVariations = []) => {
+  const variationsBySlug = new Map();
+  for (const v of Array.isArray(rawVariations) ? rawVariations : []) {
+    const slug = sanitizeSlug(v?.attributeSlug || "");
+    const name = String(v?.name || "").trim();
+    if (!slug || !name) continue;
+    if (!variationsBySlug.has(slug)) variationsBySlug.set(slug, []);
+    variationsBySlug.get(slug).push({
+      name,
+      slug: v.slug || sanitizeSlug(name) || name.toLowerCase(),
+      value: v.value || (slug === "color" ? "#000000" : name),
+    });
+  }
+
+  const getMatchingVariations = (slug) => {
+    if (!slug) return [];
+    if (variationsBySlug.has(slug)) return variationsBySlug.get(slug);
+    if (slug.endsWith("s") && variationsBySlug.has(slug.slice(0, -1))) {
+      return variationsBySlug.get(slug.slice(0, -1));
+    }
+    if (variationsBySlug.has(`${slug}s`)) {
+      return variationsBySlug.get(`${slug}s`);
+    }
+    return [];
+  };
+
+  const mergedBySlug = new Map();
+
+  for (const attr of Array.isArray(rawAttributes) ? rawAttributes : []) {
+    const slug = sanitizeSlug(attr?.slug || attr?.name || "");
+    if (!slug) continue;
+    const isColor =
+      attr?.displayType === "color" || slug === "color" || slug === "colors";
+
+    const optionMap = new Map();
+    const childVars = getMatchingVariations(slug);
+    for (const cv of childVars) {
+      optionMap.set(cv.name.toLowerCase(), cv);
+    }
+
+    const fromOptions = normalizeRawOptionsList(attr?.options, isColor);
+    const fromVariations = normalizeRawOptionsList(attr?.variations, isColor);
+    for (const opt of [...fromOptions, ...fromVariations]) {
+      if (!optionMap.has(opt.name.toLowerCase())) {
+        optionMap.set(opt.name.toLowerCase(), opt);
+      }
+    }
+
+    mergedBySlug.set(slug, {
+      ...attr,
+      name: String(attr?.name || capitalizeLabel(slug)).trim(),
+      slug,
+      displayType: isColor ? "color" : "button",
+      options: Array.from(optionMap.values()),
+    });
+  }
+
+  // Also include any variation groups (like legacy color/size) not yet present in attributes
+  for (const [slug, varList] of variationsBySlug.entries()) {
+    const pluralExists = mergedBySlug.has(`${slug}s`);
+    const singularExists =
+      slug.endsWith("s") && mergedBySlug.has(slug.slice(0, -1));
+    if (mergedBySlug.has(slug) || pluralExists || singularExists) continue;
+
+    mergedBySlug.set(slug, {
+      name: capitalizeLabel(slug),
+      slug,
+      displayType: slug === "color" ? "color" : "button",
+      options: varList,
+    });
+  }
+
+  return Array.from(mergedBySlug.values());
+};
 
 const Variations = ({
-  register,
-  setValue,
+  control,
   getValues,
-  errors,
-  initialVariants,
+  variantErrors = {},
+  onClearVariantError,
+  registerBlobUrl,
 }) => {
-  const { data: variations, isLoading: variationsLoading } = useQuery({
+  const { data: rawAttributes = [], isLoading: attrsLoading } = useQuery({
+    queryKey: ["attributes"],
+    queryFn: getAllAttribute,
+  });
+
+  const { data: rawVariations = [], isLoading: varsLoading } = useQuery({
     queryKey: ["variations"],
     queryFn: getAllVariations,
   });
 
-  const colorOptions = useMemo(
+  const catalogAttributes = useMemo(
+    () => mergeCatalogAttributes(rawAttributes, rawVariations),
+    [rawAttributes, rawVariations],
+  );
+  const catalogLoading = attrsLoading || varsLoading;
+
+  const { field: variantAttributesField } = useController({
+    name: "variantAttributes",
+    control,
+    defaultValue: [],
+  });
+
+  const { field: variantsField } = useController({
+    name: "variants",
+    control,
+    defaultValue: [],
+  });
+
+  const variantAttributes = useMemo(
     () =>
-      toOptions(
-        variations?.filter((variation) => variation.attributeSlug === "color"),
-      ),
-    [variations],
+      Array.isArray(variantAttributesField.value)
+        ? variantAttributesField.value
+        : [],
+    [variantAttributesField.value],
   );
 
-  const sizeOptions = useMemo(
-    () =>
-      toOptions(
-        variations?.filter((variation) => variation.attributeSlug === "size"),
-      ),
-    [variations],
+  const variants = useMemo(
+    () => (Array.isArray(variantsField.value) ? variantsField.value : []),
+    [variantsField.value],
   );
 
-  const [selectedColors, setSelectedColors] = useState([]);
-  const [selectedSizesByColor, setSelectedSizesByColor] = useState({});
-  const [colorMeta, setColorMeta] = useState({});
-  const [initialized, setInitialized] = useState(false);
-
-  useEffect(() => {
-    if (
-      !initialized &&
-      Array.isArray(initialVariants) &&
-      initialVariants.length > 0
-    ) {
-      const initColors = initialVariants.map((v) => ({
-        label: v.color,
-        value: v.hex || "#000000",
-        swatchImage: v.swatchImage || null,
-      }));
-      const initSizes = {};
-      const initMeta = {};
-
-      initialVariants.forEach((v) => {
-        initSizes[v.color] = (v.sizes || []).map((s) => ({
-          label: s.size,
-          value: s.size,
-        }));
-        initMeta[v.color] = {
-          swatchImage: v.swatchImage || null,
-          imageGallery: v.imageGallery || [],
-        };
-      });
-
-      setSelectedColors(initColors);
-      setSelectedSizesByColor(initSizes);
-      setColorMeta(initMeta);
-      setValue("variantDetails", initialVariants);
-      setInitialized(true);
-    }
-  }, [initialVariants, initialized, setValue]);
-
-  const normalizeOptions = (options) => options ?? [];
-
-  const handleColorChange = (colors) => {
-    const nextColors = normalizeOptions(colors);
-
-    setSelectedColors(nextColors);
-    setSelectedSizesByColor((previous) => {
-      const next = {};
-      nextColors.forEach((color) => {
-        next[color.label] = previous[color.label] ?? [];
-      });
-      return next;
-    });
-    setColorMeta((previous) => {
-      const next = {};
-      nextColors.forEach((color) => {
-        next[color.label] = previous[color.label] ?? {
-          swatchImage: null,
-          imageGallery: [],
-        };
-      });
-      return next;
-    });
+  const syncVariantsFromAttributes = (
+    nextAttrs,
+    existingVariants = variants,
+  ) => {
+    const basePrice = getValues("price") ?? "";
+    const baseDiscount = getValues("discount") ?? "";
+    const nextCombos = generateVariantCombinations(
+      nextAttrs,
+      existingVariants,
+      {
+        price: basePrice,
+        discount: baseDiscount,
+        stock: "",
+      },
+    );
+    variantAttributesField.onChange(nextAttrs);
+    variantsField.onChange(nextCombos);
   };
 
-  const handleSizeChange = (colorLabel, sizes) => {
-    setSelectedSizesByColor((previous) => ({
-      ...previous,
-      [colorLabel]: normalizeOptions(sizes),
-    }));
-  };
-
-  const handleSwatchUpload = (colorLabel, file) => {
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      setColorMeta((previous) => ({
-        ...previous,
-        [colorLabel]: {
-          ...previous[colorLabel],
-          swatchImage: event.target.result,
-        },
-      }));
+  const handleAddAttribute = (catalogAttr) => {
+    const slug = sanitizeSlug(catalogAttr.slug || catalogAttr.name || "");
+    if (!slug) return;
+    const isColor =
+      catalogAttr.displayType === "color" ||
+      slug === "color" ||
+      slug === "colors";
+    const nextAttr = {
+      slug,
+      name: catalogAttr.name || capitalizeLabel(slug),
+      displayType: isColor ? "color" : "button",
+      hasMedia: isColor,
+      options: [],
     };
-    reader.readAsDataURL(file);
+    variantAttributesField.onChange([...variantAttributes, nextAttr]);
   };
 
-  const handleGalleryUpload = (colorLabel, files) => {
-    const fileArray = Array.from(files || []);
-    if (!fileArray.length) return;
-
-    Promise.all(
-      fileArray.map(
-        (file) =>
-          new Promise((resolve) => {
-            const reader = new FileReader();
-            reader.onload = (event) => resolve(event.target.result);
-            reader.readAsDataURL(file);
-          }),
-      ),
-    ).then((newImages) => {
-      setColorMeta((previous) => ({
-        ...previous,
-        [colorLabel]: {
-          ...previous[colorLabel],
-          imageGallery: [
-            ...(previous[colorLabel]?.imageGallery ?? []),
-            ...newImages,
-          ],
-        },
-      }));
-    });
-  };
-
-  const removeGalleryImage = (colorLabel, indexToRemove) => {
-    setColorMeta((previous) => ({
-      ...previous,
-      [colorLabel]: {
-        ...previous[colorLabel],
-        imageGallery: (previous[colorLabel]?.imageGallery ?? []).filter(
-          (_, index) => index !== indexToRemove,
-        ),
-      },
-    }));
-  };
-
-  const removeSwatchImage = (colorLabel) => {
-    setColorMeta((previous) => ({
-      ...previous,
-      [colorLabel]: {
-        ...previous[colorLabel],
-        swatchImage: null,
-      },
-    }));
-  };
-
-  useEffect(() => {
-    const previousVariantDetails = getValues("variantDetails") || [];
-
-    const nextVariantDetails = selectedColors.map((color) => {
-      const previousColor = Array.isArray(previousVariantDetails)
-        ? previousVariantDetails.find((item) => item.color === color.label)
-        : undefined;
-
-      const sizes = (selectedSizesByColor[color.label] ?? []).map((size) => {
-        const previousSize = previousColor?.sizes?.find(
-          (item) => item.size === size.label,
-        );
-
-        return {
-          size: size.label,
-          stock: previousSize?.stock ?? "",
-          price: previousSize?.price ?? "",
-          discount: previousSize?.discount ?? "",
-          sku: previousSize?.sku ?? "",
-        };
+  const handleRemoveAttribute = (attrSlug) => {
+    const targetAttr = variantAttributes.find((a) => a.slug === attrSlug);
+    if (targetAttr) {
+      (targetAttr.options || []).forEach((opt) => {
+        revokePreview(opt.swatchImage);
+        (opt.imageGallery || []).forEach(revokePreview);
       });
+    }
+    const nextAttrs = variantAttributes.filter((a) => a.slug !== attrSlug);
+    syncVariantsFromAttributes(nextAttrs, variants);
+  };
 
+  const handleUpdateAttributeOptions = (attrSlug, nextOptions) => {
+    const prevAttr = variantAttributes.find((a) => a.slug === attrSlug);
+    if (prevAttr) {
+      const nextNames = new Set(nextOptions.map((o) => o.name.toLowerCase()));
+      (prevAttr.options || []).forEach((opt) => {
+        if (!nextNames.has(opt.name.toLowerCase())) {
+          revokePreview(opt.swatchImage);
+          (opt.imageGallery || []).forEach(revokePreview);
+        }
+      });
+    }
+
+    const nextAttrs = variantAttributes.map((attr) =>
+      attr.slug === attrSlug ? { ...attr, options: nextOptions } : attr,
+    );
+    syncVariantsFromAttributes(nextAttrs, variants);
+  };
+
+  const handleToggleAttributeMedia = (attrSlug, enabled) => {
+    const nextAttrs = variantAttributes.map((attr) =>
+      attr.slug === attrSlug ? { ...attr, hasMedia: enabled } : attr,
+    );
+    variantAttributesField.onChange(nextAttrs);
+  };
+
+  const handleUpdateOptionMedia = (attrSlug, optionName, mediaPatch) => {
+    const nextAttrs = variantAttributes.map((attr) => {
+      if (attr.slug !== attrSlug) return attr;
       return {
-        color: color.label,
-        hex: color.value,
-        swatchImage:
-          colorMeta[color.label]?.swatchImage ??
-          previousColor?.swatchImage ??
-          color.swatchImage ??
-          null,
-        imageGallery:
-          colorMeta[color.label]?.imageGallery ??
-          previousColor?.imageGallery ??
-          [],
-        sizes,
+        ...attr,
+        options: (attr.options || []).map((opt) =>
+          opt.name === optionName ? { ...opt, ...mediaPatch } : opt,
+        ),
       };
     });
+    variantAttributesField.onChange(nextAttrs);
+  };
 
-    setValue("variantDetails", nextVariantDetails, {
-      shouldValidate: false,
-      shouldDirty: true,
-    });
-  }, [selectedColors, selectedSizesByColor, colorMeta, getValues, setValue]);
+  const handleUpdateVariantField = (idx, field, val) => {
+    const target = variants[idx];
+    const next = variants.map((v, i) =>
+      i === idx ? { ...v, [field]: val } : v,
+    );
+    variantsField.onChange(next);
+    if (target?.variantKey) {
+      onClearVariantError?.(target.variantKey, field);
+    }
+  };
+
+  const handleRemoveVariant = (variantKey) => {
+    const next = variants.filter((v) => v.variantKey !== variantKey);
+    variantsField.onChange(next);
+  };
+
+  const handleBulkUpdateVariants = (updater) => {
+    const next = variants.map(updater);
+    variantsField.onChange(next);
+  };
+
+  const handleRegenerateCombinations = () => {
+    syncVariantsFromAttributes(variantAttributes, variants);
+  };
 
   return (
-    <div className="fieldset bg-base-100 p-5 rounded-box mt-5">
-      <h2 className="font-bold text-xl">Product Variants</h2>
+    <div className="fieldset bg-base-100 p-5 rounded-box mt-5 space-y-4">
+      <div>
+        <h2 className="font-bold text-xl">Product Variants</h2>
+        <p className="text-xs opacity-60 mt-0.5">
+          Optional. Leave empty for a simple product using the base price and
+          stock above, or add any combination of attributes (Size only, Color
+          only, Color + Size, Fabric, etc.).
+        </p>
+      </div>
 
-      <label htmlFor="colors" className="label">
-        Colors
-      </label>
-      <Select
-        value={selectedColors}
-        onChange={handleColorChange}
-        options={colorOptions}
-        isMulti
-        isLoading={variationsLoading}
+      <AttributeSelector
+        catalogAttributes={catalogAttributes}
+        catalogLoading={catalogLoading}
+        variantAttributes={variantAttributes}
+        onAddAttribute={handleAddAttribute}
+        onRemoveAttribute={handleRemoveAttribute}
+        onUpdateAttributeOptions={handleUpdateAttributeOptions}
+        onToggleAttributeMedia={handleToggleAttributeMedia}
       />
 
-      {selectedColors.length > 0 && (
-        <div className="mt-6 bg-base-200 rounded-box p-4">
-          <h3 className="font-semibold text-lg">Variant Details</h3>
-          <p className="text-sm text-muted mb-4">
-            Set swatch and gallery images for each selected color, then add
-            sizes.
-          </p>
+      <OptionMediaManager
+        variantAttributes={variantAttributes}
+        onUpdateOptionMedia={handleUpdateOptionMedia}
+        registerBlobUrl={registerBlobUrl}
+      />
 
-          <div className="space-y-5">
-            {selectedColors.map((color, colorIndex) => {
-              const gallery = colorMeta[color.label]?.imageGallery ?? [];
-              const swatchImage = colorMeta[color.label]?.swatchImage ?? null;
-
-              return (
-                <div
-                  key={color.label}
-                  className="border border-base-300 rounded-box p-4"
-                >
-                  <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <div className="font-medium">{color.label}</div>
-                      <div className="text-sm text-muted">{color.value}</div>
-                    </div>
-                    <div
-                      className="size-10 rounded-full"
-                      style={{ backgroundColor: color.value }}
-                    ></div>
-                  </div>
-
-                  <div className="grid gap-6 lg:grid-cols-[1fr_1.5fr]">
-                    <div className="space-y-4">
-                      <div>
-                        <p className="label">Swatch Image</p>
-                        {swatchImage ? (
-                          <div className="relative w-28 h-28 rounded-box overflow-hidden border border-base-content/10">
-                            <img
-                              src={swatchImage}
-                              alt={`${color.label}-swatch`}
-                              className="w-full h-full object-cover"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => removeSwatchImage(color.label)}
-                              className="absolute right-1 top-1 btn-circle btn btn-error btn-xs"
-                            >
-                              <LuX />
-                            </button>
-                          </div>
-                        ) : (
-                          <label className="group flex h-28 w-full cursor-pointer flex-col items-center justify-center rounded-box border border-dashed border-base-content/40 bg-base-100 text-center text-sm text-base-content/60 transition hover:border-main hover:text-main">
-                            <span className="text-3xl">
-                              <LuPlus />
-                            </span>
-                            <span>Add swatch</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) handleSwatchUpload(color.label, file);
-                              }}
-                            />
-                          </label>
-                        )}
-                      </div>
-
-                      <div>
-                        <label className="label">Image Gallery</label>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                          {gallery.map((src, imageIndex) => (
-                            <div
-                              key={`${color.label}-gallery-${imageIndex}`}
-                              className="relative overflow-hidden rounded-box border border-base-content/10"
-                            >
-                              <img
-                                src={src}
-                                alt={`${color.label}-gallery-${imageIndex}`}
-                                className="h-28 w-full object-cover"
-                              />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  removeGalleryImage(color.label, imageIndex)
-                                }
-                                className="absolute right-1 top-1 btn-circle btn btn-error btn-xs"
-                              >
-                                <LuX />
-                              </button>
-                            </div>
-                          ))}
-
-                          <label className="group flex cursor-pointer h-28 min-h-28 flex-col items-center justify-center rounded-box border border-dashed border-base-content/40 bg-base-100 text-center text-sm text-base-content/60 transition hover:border-main hover:text-main">
-                            <span className="text-3xl">
-                              <LuPlus />
-                            </span>
-                            <span>Add images</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              multiple
-                              className="hidden"
-                              onChange={(e) => {
-                                handleGalleryUpload(
-                                  color.label,
-                                  e.target.files,
-                                );
-                              }}
-                            />
-                          </label>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4">
-                      <label className="label">Sizes</label>
-                      <Select
-                        value={selectedSizesByColor[color.label] ?? []}
-                        onChange={(value) =>
-                          handleSizeChange(color.label, value)
-                        }
-                        options={sizeOptions}
-                        isMulti
-                        isLoading={variationsLoading}
-                      />
-
-                      {(selectedSizesByColor[color.label] ?? []).length > 0 && (
-                        <div className="space-y-4">
-                          {selectedSizesByColor[color.label].map(
-                            (size, sizeIndex) => (
-                              <div
-                                key={size.label}
-                                className="rounded-box border bg-base-300 border-base-300 p-4"
-                              >
-                                <div className="mb-2 font-medium">
-                                  {size.label}
-                                </div>
-
-                                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                                  <div>
-                                    <label className="label">Price</label>
-                                    <input
-                                      type="number"
-                                      className="input w-full"
-                                      placeholder="1000"
-                                      {...register(
-                                        `variantDetails.${colorIndex}.sizes.${sizeIndex}.price`,
-                                        {
-                                          required: "Price is required",
-                                        },
-                                      )}
-                                    />
-                                    {errors.variantDetails?.[colorIndex]
-                                      ?.sizes?.[sizeIndex]?.price && (
-                                      <p className="text-red-600 text-sm">
-                                        {
-                                          errors.variantDetails[colorIndex]
-                                            .sizes[sizeIndex].price.message
-                                        }
-                                      </p>
-                                    )}
-                                  </div>
-
-                                  <div>
-                                    <label className="label">Discount</label>
-                                    <input
-                                      type="number"
-                                      className="input w-full"
-                                      placeholder="1000"
-                                      {...register(
-                                        `variantDetails.${colorIndex}.sizes.${sizeIndex}.discount`,
-                                      )}
-                                    />
-                                  </div>
-
-                                  <div>
-                                    <label className="label">Stock</label>
-                                    <input
-                                      type="number"
-                                      className="input w-full"
-                                      placeholder="10"
-                                      {...register(
-                                        `variantDetails.${colorIndex}.sizes.${sizeIndex}.stock`,
-                                        {
-                                          setValueAs: (value) =>
-                                            value === "" || value === undefined
-                                              ? ""
-                                              : Number(value),
-                                        },
-                                      )}
-                                    />
-                                  </div>
-
-                                  <div>
-                                    <label className="label">SKU</label>
-                                    <input
-                                      type="text"
-                                      className="input w-full"
-                                      placeholder="OPTIONAL SKU"
-                                      {...register(
-                                        `variantDetails.${colorIndex}.sizes.${sizeIndex}.sku`,
-                                      )}
-                                    />
-                                  </div>
-                                </div>
-
-                                <input
-                                  type="hidden"
-                                  value={size.label}
-                                  {...register(
-                                    `variantDetails.${colorIndex}.sizes.${sizeIndex}.size`,
-                                  )}
-                                />
-                              </div>
-                            ),
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      <VariantMatrixTable
+        variantAttributes={variantAttributes}
+        variants={variants}
+        variantErrors={variantErrors}
+        getValues={getValues}
+        onUpdateVariantField={handleUpdateVariantField}
+        onRemoveVariant={handleRemoveVariant}
+        onBulkUpdateVariants={handleBulkUpdateVariants}
+        onRegenerateCombinations={handleRegenerateCombinations}
+      />
     </div>
   );
 };

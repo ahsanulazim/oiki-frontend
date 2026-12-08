@@ -11,6 +11,7 @@ import {
 import Breadcrumbs from "@/components/dashboard/Breadcrumbs";
 import TakaSymbol from "@/components/ui/TakaSymbol";
 import { MyContext } from "@/context/MyProvider";
+import { normalizeProductVariants } from "@/lib/variantUtils";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import moment from "moment";
 import { useContext, useMemo, useState } from "react";
@@ -304,16 +305,15 @@ const CouponsPage = () => {
   }, [products, bulkScope, bulkCategory, bulkSelectedProducts]);
 
   const discountedProductsCount = useMemo(() => {
-    return products.filter(
-      (p) =>
-        (Number(p.discount) > 0 && Number(p.discount) < Number(p.price)) ||
-        (p.variantDetails || []).some((v) =>
-          (v.sizes || []).some(
-            (s) =>
-              Number(s.discount) > 0 && Number(s.discount) < Number(s.price),
-          ),
-        ),
-    ).length;
+    return products.filter((p) => {
+      if (Number(p.discount) > 0 && Number(p.discount) < Number(p.price)) {
+        return true;
+      }
+      const { variants } = normalizeProductVariants(p);
+      return variants.some(
+        (v) => Number(v.discount) > 0 && Number(v.discount) < Number(v.price),
+      );
+    }).length;
   }, [products]);
 
   const handleApplyBulk = (e) => {

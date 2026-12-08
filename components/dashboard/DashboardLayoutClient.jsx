@@ -3,7 +3,7 @@
 import ActiveLink from "@/components/dashboard/ActiveLink";
 import DashNav from "@/components/dashboard/DashNav";
 import { MyContext } from "@/context/MyProvider";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useContext, useEffect } from "react";
 import {
   LuBox,
@@ -17,15 +17,34 @@ import {
   LuUser,
 } from "react-icons/lu";
 
+const ADMIN_ONLY_ROUTES = [
+  "/dashboard/products",
+  "/dashboard/categories",
+  "/dashboard/attributes",
+  "/dashboard/coupons",
+  "/dashboard/shipping",
+  "/dashboard/users",
+];
+
 const DashboardLayoutClient = ({ children }) => {
   const { newUser, loading } = useContext(MyContext);
   const router = useRouter();
+  const pathname = usePathname();
+
+  const isAdmin = newUser?.user?.role === "admin";
+  const isAdminRoute = ADMIN_ONLY_ROUTES.some((route) =>
+    pathname?.startsWith(route),
+  );
 
   useEffect(() => {
     if (!loading && !newUser) {
-      router.push("/login");
+      router.replace("/login");
+    } else if (!loading && newUser && isAdminRoute && !isAdmin) {
+      router.replace("/dashboard");
     }
-  }, [loading, newUser, router]);
+  }, [loading, newUser, isAdminRoute, isAdmin, router]);
+
+  const isAuthorized = !loading && Boolean(newUser) && (!isAdminRoute || isAdmin);
 
   return (
     <div className="drawer lg:drawer-open">
@@ -35,7 +54,13 @@ const DashboardLayoutClient = ({ children }) => {
         <DashNav />
         {/* Page content here */}
         <main className="p-4 bg-base-300 min-h-[calc(100dvh-64px)]">
-          {children}
+          {isAuthorized ? (
+            children
+          ) : (
+            <div className="flex min-h-[50vh] items-center justify-center">
+              <span className="loading loading-spinner loading-lg text-main"></span>
+            </div>
+          )}
         </main>
       </div>
 

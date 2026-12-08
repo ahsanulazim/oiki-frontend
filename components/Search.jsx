@@ -1,11 +1,14 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { LuLoader, LuSearch, LuX } from "react-icons/lu";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { searchProductsApi } from "@/api/productApi";
 import TakaSymbol from "./ui/TakaSymbol";
+import { MyContext } from "@/context/MyProvider";
+import { extractMetaUserData, trackSearch } from "@/lib/metaPixel";
+import { getProductCardSummary } from "@/lib/variantUtils";
 
 const Search = () => {
   const [query, setQuery] = useState("");
@@ -14,6 +17,7 @@ const Search = () => {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef(null);
   const router = useRouter();
+  const { newUser } = useContext(MyContext);
 
   useEffect(() => {
     if (!query.trim()) {
@@ -52,6 +56,7 @@ const Search = () => {
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     if (!query.trim()) return;
+    trackSearch(query.trim(), results, extractMetaUserData(newUser));
     setIsOpen(false);
     router.push(`/products?search=${encodeURIComponent(query.trim())}`);
   };
@@ -108,15 +113,9 @@ const Search = () => {
               </div>
               <ul className="divide-y divide-base-200 max-h-80 overflow-y-auto">
                 {results.map((product) => {
-                  const imageSrc =
-                    product.productImages?.[0] ||
-                    product.variantDetails?.[0]?.imageGallery?.[0] ||
-                    "/assets/oiki-logo.svg";
-
-                  const price =
-                    product.discount ||
-                    product.variantDetails?.[0]?.sizes?.[0]?.price ||
-                    product.price;
+                  const summary = getProductCardSummary(product);
+                  const imageSrc = summary.image || "/assets/oiki-logo.svg";
+                  const price = summary.effectivePrice;
 
                   return (
                     <li key={product._id}>

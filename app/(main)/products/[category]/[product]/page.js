@@ -1,6 +1,10 @@
 import ProductInfo from "@/components/product/ProductInfo";
 import ProductTabs from "@/components/product/ProductTabs";
 import ShopNav from "@/components/product/ShopNav";
+import {
+  getVariantPricing,
+  normalizeProductVariants,
+} from "@/lib/variantUtils";
 import { notFound } from "next/navigation";
 
 export const generateMetadata = async ({ params }) => {
@@ -8,12 +12,18 @@ export const generateMetadata = async ({ params }) => {
 
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_SERVER_URL}/products/getProductBySlug/?slug=${product}`,
+      `${process.env.NEXT_PUBLIC_SERVER_URL}/products/getProductBySlug/?slug=${encodeURIComponent(product)}`,
     );
 
     if (!res.ok) return { title: "Product Not Found | Oiki Lifestyle" };
     const productData = await res.json();
-    if (!productData) return { title: "Product Not Found | Oiki Lifestyle" };
+    if (
+      !productData ||
+      productData.status === "draft" ||
+      productData.status === "archived"
+    ) {
+      return { title: "Product Not Found | Oiki Lifestyle" };
+    }
 
     const cleanDescription = productData?.productDescription
       ? productData.productDescription
@@ -21,7 +31,11 @@ export const generateMetadata = async ({ params }) => {
           .replace(/\s+/g, " ")
           .trim()
       : "";
+    const metaTitle =
+      productData?.metaTitle?.trim() ||
+      `${productData?.productName} | Oiki Lifestyle`;
     const metaDescription =
+      productData?.metaDescription?.trim() ||
       cleanDescription.slice(0, 160) ||
       `Buy ${productData?.productName || "Product"} at the best price online on Oiki Lifestyle.`;
 
@@ -31,10 +45,13 @@ export const generateMetadata = async ({ params }) => {
       "/assets/oiki-logo.png";
 
     return {
-      title: `${productData?.productName} | Oiki Lifestyle`,
+      title: metaTitle,
       description: metaDescription,
+      ...(Array.isArray(productData?.tags) && productData.tags.length > 0
+        ? { keywords: productData.tags }
+        : {}),
       openGraph: {
-        title: `${productData?.productName} | Oiki Lifestyle`,
+        title: metaTitle,
         description: metaDescription,
         images: [
           {
@@ -47,25 +64,26 @@ export const generateMetadata = async ({ params }) => {
       },
       twitter: {
         card: "summary_large_image",
-        title: `${productData?.productName} | Oiki Lifestyle`,
+        title: metaTitle,
         description: metaDescription,
         images: [imageUrl],
       },
     };
-  } catch (error) {
+  } catch {
     return { title: "Product | Oiki Lifestyle" };
   }
 };
 
-const page = async ({ params }) => {
+const ProductDetailPage = async ({ params }) => {
   const { product } = await params;
 
   let productData = null;
   try {
     const res = await fetch(
-      `${process.env.NEXT_PUBLIC_SERVER_URL}/products/getProductBySlug/?slug=${product}`,
+      `${process.env.NEXT_PUBLIC_SERVER_URL}/products/getProductBySlug/?slug=${encodeURIComponent(product)}`,
       {
         method: "GET",
+        cache: "no-store",
       },
     );
 
@@ -76,7 +94,11 @@ const page = async ({ params }) => {
     console.error("Error fetching product:", error);
   }
 
-  if (!productData) {
+  if (
+    !productData ||
+    productData.status === "draft" ||
+    productData.status === "archived"
+  ) {
     notFound();
   }
 
@@ -98,17 +120,66 @@ const page = async ({ params }) => {
         .trim()
     : "";
 
-  const hasDiscount = productData.discount && Number(productData.discount) > 0;
-  const originalPrice = Number(productData.price) || 0;
-  const discountPct = Number(productData.discount) || 0;
-  const finalPrice = hasDiscount
-    ? Math.round(originalPrice - (originalPrice * discountPct) / 100)
-    : originalPrice;
+  const normalized = normalizeProductVariants(productData);
+  const totalStock = normalized.totalStock;
+
+  const variantEffectivePrices = normalized.hasVariants
+    ? normalized.variants
+        .map((v) => getVariantPricing(v, productData).effectivePrice)
+        .filter((p) => Number.isFinite(p) && p > 0)
+    : [];
+
+  const baseEffectivePrice = getVariantPricing(null, productData).effectivePrice;
+  const lowPrice =
+    variantEffectivePrices.length > 0
+      ? Math.min(...variantEffectivePrices)
+      : baseEffectivePrice;
+  const highPrice =
+    variantEffectivePrices.length > 0
+      ? Math.max(...variantEffectivePrices)
+      : baseEffectivePrice;
 
   const allImages = [
     ...(productData.productImages || []),
+    ...(normalized.variantAttributes.flatMap((attr) =>
+      (attr.options || []).flatMap((opt) => opt.imageGallery || []),
+    ) || []),
     ...(productData.variantDetails?.flatMap((v) => v.imageGallery || []) || []),
-  ].filter(Boolean);
+  ].filter((url, idx, arr) => Boolean(url) && arr.indexOf(url) === idx);
+
+  const availability =
+    totalStock > 0
+      ? "https://schema.org/InStock"
+      : "https://schema.org/OutOfStock";
+
+  const offersJsonLd =
+    normalized.hasVariants && lowPrice !== highPrice
+      ? {
+          "@type": "AggregateOffer",
+          url: productUrl,
+          priceCurrency: "BDT",
+          lowPrice,
+          highPrice,
+          offerCount: normalized.variants.length,
+          availability,
+          seller: {
+            "@type": "Organization",
+            name: "Oiki Lifestyle",
+          },
+        }
+      : {
+          "@type": "Offer",
+          url: productUrl,
+          priceCurrency: "BDT",
+          price: lowPrice,
+          priceValidUntil: `${new Date(productData.updatedAt || productData.createdAt || "2026-01-01").getUTCFullYear() + 1}-12-31`,
+          itemCondition: "https://schema.org/NewCondition",
+          availability,
+          seller: {
+            "@type": "Organization",
+            name: "Oiki Lifestyle",
+          },
+        };
 
   // 1. Schema.org Product JSON-LD (Rich Results for SERPs)
   const productJsonLd = {
@@ -118,6 +189,7 @@ const page = async ({ params }) => {
     image:
       allImages.length > 0 ? allImages : [`${siteUrl}/assets/oiki-logo.png`],
     description:
+      productData.metaDescription?.trim() ||
       cleanDescription ||
       `Buy ${productData.productName} online at Oiki Lifestyle.`,
     sku: productData.sku || String(productData._id),
@@ -125,24 +197,7 @@ const page = async ({ params }) => {
       "@type": "Brand",
       name: "Oiki Lifestyle",
     },
-    offers: {
-      "@type": "Offer",
-      url: productUrl,
-      priceCurrency: "BDT",
-      price: finalPrice,
-      priceValidUntil: new Date(
-        Date.now() + 365 * 24 * 60 * 60 * 1000,
-      ).toISOString().split("T")[0],
-      itemCondition: "https://schema.org/NewCondition",
-      availability:
-        productData.stock > 0
-          ? "https://schema.org/InStock"
-          : "https://schema.org/OutOfStock",
-      seller: {
-        "@type": "Organization",
-        name: "Oiki Lifestyle",
-      },
-    },
+    offers: offersJsonLd,
   };
 
   // 2. Schema.org BreadcrumbList JSON-LD
@@ -188,4 +243,4 @@ const page = async ({ params }) => {
   );
 };
 
-export default page;
+export default ProductDetailPage;

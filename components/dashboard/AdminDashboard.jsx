@@ -16,6 +16,10 @@ import {
   LuTriangleAlert,
 } from "react-icons/lu";
 import TakaSymbol from "../ui/TakaSymbol";
+import {
+  formatVariantSummaryText,
+  normalizeProductVariants,
+} from "@/lib/variantUtils";
 
 const AdminDashboard = () => {
   const { products = [] } = useContext(MyContext);
@@ -36,22 +40,31 @@ const AdminDashboard = () => {
     (o) => o.status === "pending",
   ).length;
 
-  // Find low stock variants (stock <= 3)
+  // Find low stock variants & simple products (stock <= 3)
   const lowStockItems = [];
-  (products || []).forEach((p) => {
-    (p.variantDetails || []).forEach((v) => {
-      (v.sizes || []).forEach((s) => {
-        if (Number(s.stock) <= 3) {
+  (Array.isArray(products) ? products : []).forEach((p) => {
+    const { hasVariants, variants } = normalizeProductVariants(p);
+    if (hasVariants) {
+      variants.forEach((v) => {
+        if (Number(v.stock || 0) <= 3) {
           lowStockItems.push({
             productName: p.productName,
             slug: p.slug,
-            color: v.color,
-            size: s.size,
-            stock: Number(s.stock),
+            variantLabel: formatVariantSummaryText({
+              variantAttributes: v.attributes,
+            }),
+            stock: Number(v.stock || 0),
           });
         }
       });
-    });
+    } else if (Number(p.stock || 0) <= 3) {
+      lowStockItems.push({
+        productName: p.productName,
+        slug: p.slug,
+        variantLabel: "",
+        stock: Number(p.stock || 0),
+      });
+    }
   });
 
   return (
@@ -239,13 +252,13 @@ const AdminDashboard = () => {
                 >
                   <div>
                     <Link
-                      href={`/dashboard/products/edit-product?slug=${item.slug}`}
+                      href={`/dashboard/products/edit-product?slug=${encodeURIComponent(item.slug)}`}
                       className="font-semibold hover:text-main"
                     >
                       {item.productName}
                     </Link>
                     <p className="opacity-60">
-                      Color: {item.color} &bull; Size: {item.size}
+                      {item.variantLabel || "Simple Product"}
                     </p>
                   </div>
                   <span

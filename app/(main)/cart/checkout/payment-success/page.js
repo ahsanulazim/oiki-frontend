@@ -6,6 +6,8 @@ import { LuCheck, LuHouse, LuShoppingBag } from "react-icons/lu";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useContext, useEffect } from "react";
 import { MyContext } from "@/context/MyProvider";
+import { getOrderDetails } from "@/api/orderApi";
+import { trackPurchasePixel } from "@/lib/metaPixel";
 
 const PaymentSuccessContent = () => {
   const searchParams = useSearchParams();
@@ -18,6 +20,31 @@ const PaymentSuccessContent = () => {
       clearCart();
     }
   }, [clearCart]);
+
+  useEffect(() => {
+    if (!orderId) return;
+
+    let cancelled = false;
+    getOrderDetails(orderId)
+      .then((res) => {
+        if (cancelled) return;
+        const order = res?.order;
+        if (!order || order.status === "cancelled") return;
+
+        trackPurchasePixel({
+          orderId: order._id || orderId,
+          products: order.products || [],
+          totalValue: order.totalPrice || 0,
+        });
+      })
+      .catch(() => {
+        // Non-blocking pixel tracking fallback
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [orderId]);
 
   const isCod = method === "cod";
 

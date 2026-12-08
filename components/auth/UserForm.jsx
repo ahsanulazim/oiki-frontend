@@ -26,6 +26,7 @@ import {
   LuUser,
 } from "react-icons/lu";
 import { toast } from "react-toastify";
+import { trackCompleteRegistration } from "@/lib/metaPixel";
 
 const UserForm = ({ isLogin, isForgetPass }) => {
   const [isHidden, setIsHidden] = useState(false);
@@ -52,6 +53,16 @@ const UserForm = ({ isLogin, isForgetPass }) => {
         email: userEmail,
         isGoogle: true,
       });
+      if (res.status === 201) {
+        const nameParts = (googleUser.user.displayName || "").trim().split(/\s+/);
+        trackCompleteRegistration({
+          email: userEmail,
+          firstName: nameParts[0] || undefined,
+          lastName: nameParts.slice(1).join(" ") || undefined,
+          country: "bd",
+          externalId: res.data?.user?._id ? String(res.data.user._id) : undefined,
+        });
+      }
       setNewUser(res.data);
       localStorage.setItem("user", JSON.stringify(res.data));
       toast.success("Login Successful");
@@ -147,6 +158,18 @@ const UserForm = ({ isLogin, isForgetPass }) => {
           },
         );
         const userData = await userRes.json();
+        if (userRes.ok) {
+          const nameParts = (name || "").trim().split(/\s+/);
+          trackCompleteRegistration({
+            email,
+            firstName: nameParts[0] || undefined,
+            lastName: nameParts.slice(1).join(" ") || undefined,
+            country: "bd",
+            externalId: userData?.user?._id
+              ? String(userData.user._id)
+              : undefined,
+          });
+        }
         setNewUser(userData);
         localStorage.setItem("user", JSON.stringify(userData));
         setIsLoading(false);

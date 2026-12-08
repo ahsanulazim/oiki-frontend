@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import dynamic from "next/dynamic";
 import CategoryNav from "./CategoryNav";
 import TakaSymbol from "../ui/TakaSymbol";
@@ -19,50 +19,49 @@ const Filter = ({ category }) => {
   const isAll = !category || category === "all";
   const basePath = isAll ? "/products" : `/products/${category}`;
 
-  const {
-    data: filters,
-    isLoading,
-    error,
-  } = useQuery({
+  const { data: filters } = useQuery({
     queryKey: ["filters", category],
     queryFn: () => fetchFilters(category),
   });
 
-  const [price, setPrice] = useState([0, 10000]);
+  const [dragPrice, setDragPrice] = useState(null);
 
   const minLimit = 0;
-  const maxLimit = Number(filters?.maxPrice) > 0 ? Number(filters.maxPrice) : 10000;
+  const maxLimit =
+    Number(filters?.maxPrice) > 0 ? Number(filters.maxPrice) : 10000;
+
+  const urlMin = Number(searchParams.get("minPrice") ?? minLimit);
+  const urlMax = Number(searchParams.get("maxPrice") ?? maxLimit);
+  const activePrice = dragPrice ?? [urlMin, urlMax];
 
   const clampedValues = [
-    Math.max(minLimit, Math.min(price[0], maxLimit)),
-    Math.min(maxLimit, Math.max(price[1], minLimit)),
+    Math.max(minLimit, Math.min(activePrice[0], maxLimit)),
+    Math.min(maxLimit, Math.max(activePrice[1], minLimit)),
   ];
   if (clampedValues[0] > clampedValues[1]) {
     clampedValues[0] = minLimit;
     clampedValues[1] = maxLimit;
   }
 
-  useEffect(() => {
-    if (filters?.maxPrice !== undefined) {
-      const minP = Number(searchParams.get("minPrice") ?? 0);
-      const maxP = Number(
-        searchParams.get("maxPrice") ?? (Number(filters?.maxPrice) > 0 ? filters.maxPrice : 10000)
-      );
-      setPrice([minP, maxP]);
-    }
-  }, [filters, searchParams]);
-
-  // Update query string
-  const updateQuery = (key, value) => {
+  // Update one or more query string keys atomically in a single navigation
+  const updateQueries = (updates) => {
     const query = new URLSearchParams(searchParams.toString());
-    if (value !== undefined && value !== null && value !== "") {
-      query.set(key, value);
-    } else {
-      query.delete(key);
-    }
+    Object.entries(updates).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== "") {
+        query.set(key, String(value));
+      } else {
+        query.delete(key);
+      }
+    });
     query.set("page", "1");
     router.push(`${basePath}?${query.toString()}`);
   };
+
+  const updateQuery = (key, value) => updateQueries({ [key]: value });
+
+  const hasDynamicAttrFilters = Array.from(searchParams.keys()).some((k) =>
+    k.startsWith("attr_"),
+  );
 
   const hasActiveFilters =
     searchParams.has("minPrice") ||
@@ -70,11 +69,16 @@ const Filter = ({ category }) => {
     searchParams.has("sizes") ||
     searchParams.has("colors") ||
     searchParams.has("stock") ||
-    searchParams.has("search");
+    searchParams.has("search") ||
+    hasDynamicAttrFilters;
 
   const clearAllFilters = () => {
     router.push(basePath);
   };
+
+  const dynamicAttributes = Array.isArray(filters?.attributes)
+    ? filters.attributes
+    : [];
 
   return (
     <section className="px-5">
@@ -99,6 +103,7 @@ const Filter = ({ category }) => {
                   {hasActiveFilters && (
                     <div className="mb-4">
                       <button
+                        type="button"
                         onClick={clearAllFilters}
                         className="btn btn-sm btn-outline btn-error w-full gap-2"
                       >
@@ -119,10 +124,13 @@ const Filter = ({ category }) => {
                             min={minLimit}
                             max={maxLimit}
                             values={clampedValues}
-                            onChange={(values) => {
-                              setPrice(values);
-                              updateQuery("minPrice", values[0]);
-                              updateQuery("maxPrice", values[1]);
+                            onChange={(values) => setDragPrice(values)}
+                            onFinalChange={(values) => {
+                              setDragPrice(null);
+                              updateQueries({
+                                minPrice: values[0],
+                                maxPrice: values[1],
+                              });
                             }}
                             renderTrack={({ props, children }) => (
                               <div
@@ -143,11 +151,11 @@ const Filter = ({ category }) => {
                           <div className="flex items-center justify-between mt-5 gap-10">
                             <span>
                               <TakaSymbol />
-                              {price[0]}
+                              {clampedValues[0]}
                             </span>
                             <span>
                               <TakaSymbol />
-                              {price[1]}
+                              {clampedValues[1]}
                             </span>
                           </div>
                         </>
@@ -199,7 +207,10 @@ const Filter = ({ category }) => {
                               type="button"
                               onClick={() => {
                                 const current =
-                                  searchParams.get("sizes")?.split(",").filter(Boolean) || [];
+                                  searchParams
+                                    .get("sizes")
+                                    ?.split(",")
+                                    .filter(Boolean) || [];
                                 const updated = isSelected
                                   ? current.filter((s) => s !== size)
                                   : [...current, size];
@@ -223,28 +234,35 @@ const Filter = ({ category }) => {
                       <h4 className="text-lg font-bold">Color</h4>
                       <div className="divider mt-0"></div>
                       <div className="fieldset flex flex-col gap-2">
-                        {filters.colors.map((color, i) => {
+                        {filters.colors.map((color) => {
                           const isSelected = (
                             searchParams.get("colors")?.split(",") || []
                           ).includes(color.color);
                           return (
                             <button
-                              key={i}
+                              key={color.color}
                               type="button"
                               onClick={() => {
                                 const current =
-                                  searchParams.get("colors")?.split(",").filter(Boolean) || [];
+                                  searchParams
+                                    .get("colors")
+                                    ?.split(",")
+                                    .filter(Boolean) || [];
                                 const updated = isSelected
-                                  ? current.filter((col) => col !== color.color)
+                                  ? current.filter(
+                                      (col) => col !== color.color,
+                                    )
                                   : [...current, color.color];
                                 updateQuery("colors", updated.join(","));
                               }}
                               className={`flex items-center gap-2 p-1.5 rounded-md cursor-pointer transition-all ${
-                                isSelected ? "bg-base-200 font-semibold" : "hover:bg-base-200/50"
+                                isSelected
+                                  ? "bg-base-200 font-semibold"
+                                  : "hover:bg-base-200/50"
                               }`}
                             >
                               <div
-                                className="w-5 h-5 rounded-full border border-base-300"
+                                className="w-5 h-5 rounded-full border border-base-300 shrink-0"
                                 style={{ backgroundColor: color.hex }}
                               ></div>
                               <span className="text-sm">{color.color}</span>
@@ -254,6 +272,46 @@ const Filter = ({ category }) => {
                       </div>
                     </div>
                   )}
+
+                  {/* Dynamic Custom Attribute Filters */}
+                  {dynamicAttributes.map((attr) => {
+                    const paramKey = `attr_${attr.slug}`;
+                    const selectedList =
+                      searchParams.get(paramKey)?.split(",").filter(Boolean) ||
+                      [];
+                    if (!attr.options?.length) return null;
+
+                    return (
+                      <div key={attr.slug} className="mt-8">
+                        <h4 className="text-lg font-bold">{attr.name}</h4>
+                        <div className="divider mt-0"></div>
+                        <div className="fieldset flex flex-wrap gap-2">
+                          {attr.options.map((opt) => {
+                            const isSelected = selectedList.includes(opt.name);
+                            return (
+                              <button
+                                key={opt.name}
+                                type="button"
+                                onClick={() => {
+                                  const updated = isSelected
+                                    ? selectedList.filter(
+                                        (val) => val !== opt.name,
+                                      )
+                                    : [...selectedList, opt.name];
+                                  updateQuery(paramKey, updated.join(","));
+                                }}
+                                className={`btn btn-sm ${
+                                  isSelected ? "btn-main" : "btn-outline"
+                                }`}
+                              >
+                                {opt.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>

@@ -13,37 +13,13 @@ export const updateAttribute = async ({ attributeData, id }) => {
 };
 
 export const getAllAttribute = async () => {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_SERVER_URL}/attributes/getAllAttributes`,
-    {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
-  );
-
-  if (!res.ok) {
-    throw new Error("Failed to get attributes");
-  }
-
-  return res.json();
+  const res = await api.get("/attributes/getAllAttributes");
+  return res.data;
 };
 
 export const deleteAttribute = async (id) => {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_SERVER_URL}/attributes/deleteAttribute/?id=${id}`,
-    {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
-  );
-
-  if (!res.ok) {
-    throw new Error("Deleting Failed");
-  }
-
-  return res.json();
+  const res = await api.delete("/attributes/deleteAttribute", {
+    params: { id },
+  });
+  return res.data;
 };

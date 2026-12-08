@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useContext } from "react";
 import { LuShoppingBag, LuTrash2 } from "react-icons/lu";
 import TakaSymbol from "./ui/TakaSymbol";
+import { formatVariantSummaryText } from "@/lib/variantUtils";
 
 const Cart = () => {
   const { cartItems, removeFromCart, calculateTotalItem, calculateTotalPrice } =
@@ -38,33 +39,43 @@ const Cart = () => {
               </div>
             </li>
           ) : (
-            cartItems.map((item) => (
-              <li key={item.id}>
-                <div className="p-2 hover:rounded-box">
-                  <img
-                    src={item.image}
-                    className="rounded-box size-15 object-cover"
-                    alt={item.productName}
-                  />
-                  <div>
-                    <h3>
-                      {item.productName}-{item.size}
-                    </h3>
-                    <p className="text-xs font-bold">
-                      {item.quantity}x <TakaSymbol />
-                      {item.price} = <TakaSymbol />
-                      {item.quantity * item.price}
-                    </p>
+            cartItems.map((item) => {
+              const variantLabel = formatVariantSummaryText(item);
+              return (
+                <li key={item.id}>
+                  <div className="p-2 hover:rounded-box">
+                    <img
+                      src={item.image}
+                      className="rounded-box size-15 object-cover shrink-0"
+                      alt={item.productName}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <h3 className="truncate font-medium">
+                        {item.productName}
+                      </h3>
+                      {variantLabel && (
+                        <p className="text-[11px] opacity-65 truncate">
+                          {variantLabel}
+                        </p>
+                      )}
+                      <p className="text-xs font-bold">
+                        {item.quantity}x <TakaSymbol />
+                        {item.price} = <TakaSymbol />
+                        {item.quantity * item.price}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-square btn-sm btn-error shrink-0"
+                      onClick={() => removeFromCart(item.id)}
+                      aria-label={`Remove ${item.productName}`}
+                    >
+                      <LuTrash2 />
+                    </button>
                   </div>
-                  <button
-                    className="btn btn-square btn-sm btn-error"
-                    onClick={() => removeFromCart(item.id)}
-                  >
-                    <LuTrash2 />
-                  </button>
-                </div>
-              </li>
-            ))
+                </li>
+              );
+            })
           )}
         </ul>
 

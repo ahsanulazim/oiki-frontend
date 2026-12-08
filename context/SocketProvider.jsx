@@ -52,13 +52,16 @@ const SocketProvider = ({ children }) => {
       queryClient.invalidateQueries({ queryKey: ["orderDetails"] });
       queryClient.invalidateQueries({ queryKey: ["myOrders"] });
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["adminProducts"] });
     };
 
     const invalidateProducts = (payload) => {
       setLastEvent({ event: "product:updated", payload, timestamp: new Date() });
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["adminProducts"] });
       queryClient.invalidateQueries({ queryKey: ["product"] });
       queryClient.invalidateQueries({ queryKey: ["newArrivals"] });
+      queryClient.invalidateQueries({ queryKey: ["filters"] });
     };
 
     const invalidateUsers = (payload) => {
@@ -82,11 +85,13 @@ const SocketProvider = ({ children }) => {
     const invalidateAttributes = (payload) => {
       setLastEvent({ event: "attribute:updated", payload, timestamp: new Date() });
       queryClient.invalidateQueries({ queryKey: ["attributes"] });
+      queryClient.invalidateQueries({ queryKey: ["variations"] });
     };
 
     const invalidateVariations = (payload) => {
       setLastEvent({ event: "variation:updated", payload, timestamp: new Date() });
       queryClient.invalidateQueries({ queryKey: ["variations"] });
+      queryClient.invalidateQueries({ queryKey: ["attributes"] });
       queryClient.invalidateQueries({ queryKey: ["colorVariations"] });
       queryClient.invalidateQueries({ queryKey: ["sizeVariations"] });
     };
@@ -110,8 +115,10 @@ const SocketProvider = ({ children }) => {
         queryClient.invalidateQueries({ queryKey: ["orderDetails"] });
         queryClient.invalidateQueries({ queryKey: ["myOrders"] });
         queryClient.invalidateQueries({ queryKey: ["products"] });
+        queryClient.invalidateQueries({ queryKey: ["adminProducts"] });
       } else if (type === "product") {
         queryClient.invalidateQueries({ queryKey: ["products"] });
+        queryClient.invalidateQueries({ queryKey: ["adminProducts"] });
         queryClient.invalidateQueries({ queryKey: ["product"] });
       } else if (type === "user") {
         queryClient.invalidateQueries({

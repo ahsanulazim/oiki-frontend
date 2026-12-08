@@ -20,6 +20,13 @@ const AllProducts = ({ category }) => {
   const sort = searchParams.get("sort");
   const search = searchParams.get("search");
 
+  const extraAttrs = {};
+  searchParams.forEach((val, key) => {
+    if (key.startsWith("attr_") && val) {
+      extraAttrs[key.slice(5)] = val;
+    }
+  });
+
   const filters = {
     minPrice,
     maxPrice,
@@ -28,6 +35,7 @@ const AllProducts = ({ category }) => {
     stock,
     sort,
     search,
+    ...(Object.keys(extraAttrs).length > 0 ? { extraAttrs } : {}),
   };
 
   const isAll = !category || category === "all";

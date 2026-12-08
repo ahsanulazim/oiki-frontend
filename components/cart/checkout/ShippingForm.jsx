@@ -7,6 +7,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createOrder } from "@/api/orderApi";
 import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
+import {
+  extractMetaUserData,
+  getMetaBrowserContext,
+  trackAddPaymentInfo,
+  trackPurchasePixel,
+} from "@/lib/metaPixel";
 
 const ShippingForm = ({
   ref,
@@ -79,12 +85,19 @@ const ShippingForm = ({
     mutationFn: createOrder,
     onSuccess: (data) => {
       if (paymentMethod === "cod") {
+        const orderId = data?.order?._id || data?.order?.insertedId || "";
+        if (orderId) {
+          trackPurchasePixel({
+            orderId,
+            products: data?.order?.products || cartItems,
+            totalValue: data?.order?.totalPrice ?? 0,
+          });
+        }
         setOrderCompleted?.(true);
         queryClient.invalidateQueries({ queryKey: ["orders"] });
         clearCart();
         toast.success("Order Placed Successfully");
         reset();
-        const orderId = data?.order?._id || data?.order?.insertedId || "";
         router.push(
           `/cart/checkout/payment-success?orderId=${orderId}&method=cod`,
         );
@@ -109,12 +122,29 @@ const ShippingForm = ({
   }, [isPending, setIsPending]);
 
   const onSubmit = (data) => {
+    const matchedDistrict = locations?.find((loc) => loc?.id === data.district);
+    const metaUserData = extractMetaUserData(newUser, {
+      ...data,
+      districtName: matchedDistrict?.name?.en || data.district,
+    });
+    const subtotal = cartItems.reduce(
+      (sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1),
+      0,
+    );
+
+    trackAddPaymentInfo({
+      cartItems,
+      totalValue: subtotal,
+      userData: metaUserData,
+    });
+
     const orderData = {
       user: newUser ? newUser.user : "guest",
       customer: data,
       products: cartItems,
       paymentMethod,
       couponCode: appliedCoupon?.code || null,
+      metaTracking: getMetaBrowserContext(),
     };
 
     mutate(orderData);

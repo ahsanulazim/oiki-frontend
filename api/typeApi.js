@@ -1,52 +1,32 @@
+import { api } from "@/axios/axiosInstance";
+
 export const createVariation = async (variationData) => {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_SERVER_URL}/variations/createVariation`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(variationData),
-    },
-  );
-  return res.json();
+  const res = await api.post("/variations/createVariation", variationData);
+  return res.data;
+};
+
+export const updateVariation = async ({ id, variationData }) => {
+  const res = await api.patch("/variations/updateVariation", variationData, {
+    params: { id },
+  });
+  return res.data;
 };
 
 export const getAllVariationsAsType = async (type) => {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_SERVER_URL}/variations/getAllVariationsAsType/${type}`,
-    {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
+  const res = await api.get(
+    `/variations/getAllVariationsAsType/${encodeURIComponent(type)}`,
   );
-  return res.json();
+  return res.data;
 };
 
 export const getAllVariations = async () => {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_SERVER_URL}/variations/getAllVariations`,
-    {
-      method: "GET",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
-  );
-  return res.json();
+  const res = await api.get("/variations/getAllVariations");
+  return res.data;
 };
 
 export const deleteVariation = async (id) => {
-  const res = await fetch(
-    `${process.env.NEXT_PUBLIC_SERVER_URL}/variations/deleteVariation/?id=${id}`,
-    {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    },
-  );
-  return res.json();
+  const res = await api.delete("/variations/deleteVariation", {
+    params: { id },
+  });
+  return res.data;
 };

@@ -5,8 +5,16 @@ import { Controller } from "react-hook-form";
 
 const ReactQuill = dynamic(() => import("react-quill-new"), { ssr: false });
 
+const hasVisibleText = (html) => {
+  if (!html || typeof html !== "string") return false;
+  const plain = html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;|\u00A0/g, " ")
+    .trim();
+  return plain.length > 0;
+};
+
 const Editor = ({ control, errors }) => {
-  //quill formats
   const formats = [
     "header",
     "bold",
@@ -18,18 +26,17 @@ const Editor = ({ control, errors }) => {
     "blockquote",
     "code-block",
     "link",
-    "image",
   ];
 
   const modules = {
     toolbar: [
-      [{ header: [1, 2, 3, false] }], // Heading options
-      ["bold", "italic", "underline", "strike"], // Text styles
-      [{ list: "ordered" }, { list: "bullet" }], // Lists
-      [{ align: [] }], // Alignment
-      ["blockquote", "code-block"], // Block styles
-      ["link", "image"], // Links & Images
-      ["clean"], // Remove formatting
+      [{ header: [1, 2, 3, false] }],
+      ["bold", "italic", "underline", "strike"],
+      [{ list: "ordered" }, { list: "bullet" }],
+      [{ align: [] }],
+      ["blockquote", "code-block"],
+      ["link"],
+      ["clean"],
     ],
   };
 
@@ -37,7 +44,10 @@ const Editor = ({ control, errors }) => {
     <>
       <Controller
         name="productDescription"
-        rules={{ required: "Product Description is required" }}
+        rules={{
+          validate: (value) =>
+            hasVisibleText(value) || "Product Description is required",
+        }}
         control={control}
         render={({ field }) => (
           <ReactQuill
@@ -50,7 +60,9 @@ const Editor = ({ control, errors }) => {
         )}
       />
       {errors.productDescription && (
-        <p className="text-red-600">{errors.productDescription.message}</p>
+        <p className="text-red-600 text-sm mt-1">
+          {errors.productDescription.message}
+        </p>
       )}
     </>
   );

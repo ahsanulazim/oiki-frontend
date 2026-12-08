@@ -9,6 +9,15 @@ import { useQuery } from "@tanstack/react-query";
 import { onAuthStateChanged } from "firebase/auth";
 import { createContext, useEffect, useState } from "react";
 import { toast } from "react-toastify";
+import {
+  extractMetaUserData,
+  trackAddToCart,
+  trackAddToWishlist,
+} from "@/lib/metaPixel";
+import {
+  buildVariantKey,
+  getVariantPricing,
+} from "@/lib/variantUtils";
 
 export const MyContext = createContext();
 
@@ -107,53 +116,116 @@ const MyProvider = ({ children }) => {
     }
   }, [wishlistItems, isHydrated]);
 
-  // 3. Add function to update cart items
-  const addToCart = (product, variant, size, quantity) => {
-    const cartItemId = `${product._id}-${variant.color}-${size}`;
+  // 3. Add function to update cart items (supports canonical flexible variants, legacy color/size, and simple products)
+  const addToCart = (product, variant, sizeOrQty, legacyQty) => {
+    const isCanonicalCall =
+      variant === null ||
+      variant === undefined ||
+      typeof sizeOrQty === "number";
 
-    // Check if product variant already exists in cart
+    const quantity = Math.max(
+      1,
+      Math.floor(Number(isCanonicalCall ? sizeOrQty : legacyQty) || 1),
+    );
+
+    let variantKey = null;
+    let variantAttributes = null;
+    let color = null;
+    let size = null;
+    let stock = Number(product?.stock || 0);
+    let unitPrice = getVariantPricing(null, product).effectivePrice;
+    let image = product?.productImages?.[0] || "/assets/oiki-logo.svg";
+
+    if (variant && isCanonicalCall && variant.variantKey) {
+      variantKey = variant.variantKey;
+      variantAttributes = variant.attributes || null;
+      color = variant.color ?? variant.attributes?.color ?? null;
+      size = variant.size ?? variant.attributes?.size ?? null;
+      stock = Number(variant.stock || 0);
+      unitPrice = Number(variant.price || unitPrice);
+      image = variant.image || image;
+    } else if (variant && !isCanonicalCall && sizeOrQty) {
+      // Legacy fallback: addToCart(product, legacyColorVariant, sizeLabel, qty)
+      const activeSizeDetail = variant?.sizes?.find(
+        (s) => s.size === sizeOrQty,
+      );
+      color = variant.color || null;
+      size = sizeOrQty;
+      variantAttributes = {
+        ...(color ? { color } : {}),
+        ...(size ? { size } : {}),
+      };
+      variantKey = buildVariantKey(variantAttributes);
+      stock = Number(activeSizeDetail?.stock || 0);
+      unitPrice = getVariantPricing(activeSizeDetail, product).effectivePrice;
+      image =
+        variant?.swatchImage ||
+        variant?.imageGallery?.[0] ||
+        product?.productImages?.[0] ||
+        image;
+    }
+
+    const cartItemId = variantKey
+      ? `${product._id}-${variantKey}`
+      : `${product._id}-default`;
+
     const existingCartItem = cartItems.find((item) => item.id === cartItemId);
 
-    const activeSizeDetail = variant?.sizes?.find((s) => s.size === size);
-    const stock = activeSizeDetail ? activeSizeDetail.stock : 0;
-
     if (existingCartItem) {
-      const newQuantiy = existingCartItem.quantity + quantity;
-
-      if (newQuantiy > stock) {
-        toast.error("Product is out of stock");
+      const nextQuantity = existingCartItem.quantity + quantity;
+      if (nextQuantity > stock) {
+        toast.error(
+          stock > 0
+            ? `Only ${stock} item(s) available in stock`
+            : "Product is out of stock",
+        );
         return false;
       }
       setCartItems((prevCartItems) =>
         prevCartItems.map((item) =>
-          item.id === cartItemId ? { ...item, quantity: newQuantiy } : item,
+          item.id === cartItemId
+            ? {
+                ...item,
+                quantity: nextQuantity,
+                price: unitPrice,
+                stock,
+                image,
+              }
+            : item,
         ),
       );
     } else {
       if (quantity > stock) {
-        toast.error("Product is out of stock");
+        toast.error(
+          stock > 0
+            ? `Only ${stock} item(s) available in stock`
+            : "Product is out of stock",
+        );
         return false;
       }
       const newCartItem = {
         id: cartItemId,
         productId: product._id,
         productName: product.productName,
-        color: variant.color,
-        size: size,
-        quantity: quantity,
-        price:
-          Number(activeSizeDetail?.discount) > 0
-            ? Number(activeSizeDetail.discount)
-            : Number(activeSizeDetail?.price) > 0
-              ? Number(activeSizeDetail.price)
-              : Number(product.discount) > 0
-                ? Number(product.discount)
-                : Number(product.price),
-        image: variant?.imageGallery?.[0] || product.productImages?.[0],
-        stock: stock,
+        variantKey,
+        variantAttributes,
+        color,
+        size,
+        quantity,
+        price: unitPrice,
+        image,
+        stock,
       };
       setCartItems((prevCartItems) => [...prevCartItems, newCartItem]);
     }
+
+    trackAddToCart({
+      product,
+      quantity,
+      unitPrice,
+      userData: extractMetaUserData(newUser),
+    });
+
     return true;
   };
 
@@ -164,9 +236,28 @@ const MyProvider = ({ children }) => {
   };
 
   const updateCartItemQuantity = (id, quantity) => {
+    const targetItem = cartItems.find((item) => item.id === id);
+    if (!targetItem) return;
+
+    const requested = Math.floor(Number(quantity));
+    if (!Number.isFinite(requested) || requested < 1) {
+      return;
+    }
+
+    const maxStock = Number(targetItem.stock || 0);
+    if (maxStock > 0 && requested > maxStock) {
+      toast.warning(`Only ${maxStock} item(s) available in stock`);
+      setCartItems((prevCartItems) =>
+        prevCartItems.map((item) =>
+          item.id === id ? { ...item, quantity: maxStock } : item,
+        ),
+      );
+      return;
+    }
+
     setCartItems((prevCartItems) =>
       prevCartItems.map((item) =>
-        item.id === id ? { ...item, quantity: quantity } : item,
+        item.id === id ? { ...item, quantity: requested } : item,
       ),
     );
   };
@@ -211,6 +302,7 @@ const MyProvider = ({ children }) => {
         },
       ]);
       toast.success(`${product.productName} added to Wishlist`);
+      trackAddToWishlist(product, extractMetaUserData(newUser));
     }
   };
 
